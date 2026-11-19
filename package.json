@@ -1,0 +1,30 @@
+{
+  "name": "web-rag",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local-first RAG knowledge base with Vue 3, NestJS, and a Python retrieval service",
+  "scripts": {
+    "dev": "pnpm run --parallel dev:rag dev:frontend dev:backend",
+    "dev:rag": "cd rag-service && set PYTHONUTF8=1&& .venv\\Scripts\\python -m uvicorn app.main:app --host 127.0.0.1 --port 8010",
+    "dev:frontend": "pnpm --filter frontend dev",
+    "dev:backend": "pnpm --filter backend start:dev",
+    "build": "pnpm --filter frontend --filter backend build",
+    "test": "pnpm --filter backend test",
+    "lint": "pnpm --filter backend lint",
+    "infra:up": "docker compose --env-file .env -f docker/docker-compose.yml up -d",
+    "infra:down": "docker compose --env-file .env -f docker/docker-compose.yml down",
+    "infra:ps": "docker compose --env-file .env -f docker/docker-compose.yml ps",
+    "infra:logs": "docker compose --env-file .env -f docker/docker-compose.yml logs -f",
+    "infra:check": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/check-phase1.ps1"
+  },
+  "license": "ISC",
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "version": "12.21.0",
+      "onFail": "download"
+    }
+  },
+  "packageManager": "pnpm@12.21.0",
+  "type": "module"
+}
