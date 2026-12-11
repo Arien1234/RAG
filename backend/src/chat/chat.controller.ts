@@ -1,4 +1,15 @@
-import { Body, Controller, Get, Param, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Param,
+  Post,
+  Query,
+  Req,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
 import type { Request, Response } from 'express';
 import { CurrentUser } from '../auth/current-user.js';
@@ -32,8 +43,11 @@ export class ChatController {
   constructor(private readonly chat: ChatService) {}
 
   @Get()
-  list(@CurrentUser() user: User, @Query('knowledgeBaseId') knowledgeBaseId: string) {
-    return this.chat.list(user, knowledgeBaseId);
+  list(@CurrentUser() user: User, @Query('knowledgeBaseId') knowledgeBaseId?: string) {
+    if (!knowledgeBaseId?.trim()) {
+      throw new BadRequestException('缺少 knowledgeBaseId');
+    }
+    return this.chat.list(user, knowledgeBaseId.trim());
   }
 
   @Post()

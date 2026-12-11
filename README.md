@@ -132,11 +132,12 @@ pnpm dev         # 前端 + Nest + FastAPI（另开 Worker：pnpm dev:worker）
 
 | 服务 | 地址 |
 | --- | --- |
-| 前端 | http://localhost:5173 |
+| 前端 | http://127.0.0.1:5173 |
 | Nest | http://127.0.0.1:3100 |
 | FastAPI | http://127.0.0.1:8010 |
 
-账号见 `.env` 的 `ADMIN_*`。无 Celery Worker 时文档会停在 `pending`。
+账号见 `.env` 的 `ADMIN_*`。无 Celery Worker 时文档会停在 `pending`。  
+`pnpm dev` 会先检查 5173 / 3100 / 8010；若端口已被占用会直接拒绝启动，避免半套进程互相抢端口。
 
 | 配置 | 作用 |
 | --- | --- |
