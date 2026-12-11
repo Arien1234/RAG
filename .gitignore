@@ -13,8 +13,13 @@ storage/uploads/**
 !storage/uploads/.gitkeep
 storage/processed/**
 !storage/processed/.gitkeep
+storage/evaluation/**
+storage/settings.json
+storage/index_meta.json
 logs/**
 !logs/.gitkeep
 rag-service/.venv
+rag-service/_tmp_*.py
 **/__pycache__
 *.pyc
+*.tsbuildinfo

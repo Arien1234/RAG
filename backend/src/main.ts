@@ -8,6 +8,9 @@ async function bootstrap() {
   app.enableCors();
   app.setGlobalPrefix('api');
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
-  await app.listen(apiPort);
+  const server = await app.listen(apiPort);
+  server.requestTimeout = 0;
+  server.headersTimeout = 0;
+  server.timeout = 0;
 }
 await bootstrap();

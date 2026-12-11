@@ -165,9 +165,9 @@ onUnmounted(() => window.clearInterval(timer))
         @dragleave="dragging = false"
         @drop.prevent="dragging = false; onFiles($event.dataTransfer?.files ?? null)"
       >
-        <input type="file" hidden accept=".pdf,.docx,.txt,.md,.markdown,.xlsx,.pptx,.html,.htm,.csv" @change="onFiles(($event.target as HTMLInputElement).files)" />
+        <input type="file" hidden accept=".pdf,.docx,.pptx,.xlsx,.xlsm,.txt,.md,.markdown,.html,.htm,.csv" @change="onFiles(($event.target as HTMLInputElement).files)" />
         <strong>把文件放到这里</strong>
-        <span>PDF、Word、Excel、PPT、TXT、Markdown、HTML</span>
+        <span>PDF、Word、TXT、Markdown、CSV、HTML</span>
       </label>
       <form class="url-box" @submit.prevent="addUrl">
         <label>

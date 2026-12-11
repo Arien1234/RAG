@@ -2,6 +2,8 @@ export interface UserProfile {
   id: string
   username: string
   displayName: string
+  role: 'admin' | 'user'
+  active: boolean
 }
 
 export interface KnowledgeBase {
@@ -92,6 +94,24 @@ export interface Source {
   section: string | null
   content: string
   score: number
+  chunkId?: string | null
+  parentId?: string | null
+  index?: number
+}
+
+export interface CitationReport {
+  grounded?: boolean
+  citedIndices?: number[]
+  invalidIndices?: number[]
+  mapped?: Array<{
+    index: number
+    documentId: string
+    sourceName: string
+    pageNumber: number | null
+    section: string | null
+    chunkId?: string | null
+    excerpt: string
+  }>
 }
 
 export interface ChatMessage {
@@ -99,6 +119,7 @@ export interface ChatMessage {
   role: 'user' | 'assistant'
   content: string
   sources: Source[]
+  citation?: CitationReport | null
   createdAt: string
 }
 
@@ -129,22 +150,41 @@ export async function apiStream(path: string, init: RequestInit = {}) {
   return request(path, init)
 }
 
-export async function readNdjson<T>(response: Response, onEvent: (event: T) => void) {
+export async function readNdjson<T>(
+  response: Response,
+  onEvent: (event: T) => void,
+  signal?: AbortSignal,
+) {
   if (!response.body) return
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
   let buffer = ''
-  while (true) {
-    const { value, done } = await reader.read()
-    if (done) break
-    buffer += decoder.decode(value, { stream: true })
-    const lines = buffer.split('\n')
-    buffer = lines.pop() ?? ''
-    for (const line of lines) {
-      if (line.trim()) onEvent(JSON.parse(line) as T)
-    }
+  const onAbort = () => {
+    void reader.cancel().catch(() => undefined)
   }
-  if (buffer.trim()) onEvent(JSON.parse(buffer) as T)
+  if (signal) {
+    if (signal.aborted) {
+      onAbort()
+      throw new DOMException('The operation was aborted.', 'AbortError')
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+  }
+  try {
+    while (true) {
+      if (signal?.aborted) throw new DOMException('The operation was aborted.', 'AbortError')
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split('\n')
+      buffer = lines.pop() ?? ''
+      for (const line of lines) {
+        if (line.trim()) onEvent(JSON.parse(line) as T)
+      }
+    }
+    if (buffer.trim()) onEvent(JSON.parse(buffer) as T)
+  } finally {
+    signal?.removeEventListener('abort', onAbort)
+  }
 }
 
 async function request(path: string, init: RequestInit) {

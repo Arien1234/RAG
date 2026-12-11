@@ -9,7 +9,19 @@ import { repoRoot, uploadRoot } from '../config.js';
 import { Conversation, DocumentRecord, KnowledgeBase, Message, User } from '../database/entities.js';
 import { RagClient } from '../rag/rag.client.js';
 
-const allowedExtensions = new Set(['.pdf', '.docx', '.txt', '.md', '.markdown', '.xlsx', '.pptx', '.html', '.htm', '.csv']);
+const allowedExtensions = new Set([
+  '.pdf',
+  '.docx',
+  '.pptx',
+  '.xlsx',
+  '.xlsm',
+  '.txt',
+  '.md',
+  '.markdown',
+  '.html',
+  '.htm',
+  '.csv',
+]);
 
 @Injectable()
 export class KnowledgeService {
@@ -101,7 +113,7 @@ export class KnowledgeService {
     const originalName = decodeFileName(file.originalname);
     const extension = extname(originalName).toLowerCase();
     if (!allowedExtensions.has(extension)) {
-      throw new BadRequestException('支持 PDF、Word、Excel、PPT、TXT、Markdown、CSV 和 HTML');
+      throw new BadRequestException('支持 PDF、Word、PPT、Excel、TXT、Markdown、CSV 和 HTML');
     }
     const id = randomUUID();
     const directory = join(uploadRoot(), base.id, id);
@@ -177,7 +189,7 @@ export class KnowledgeService {
 
   async rechunk(user: User, documentId: string) {
     const document = await this.requireDocument(user, documentId);
-    if (document.status === 'pending' || document.status === 'processing') return this.presentDocument(document);
+    // Always re-queue: pending/processing after a crash can be stuck with no worker task.
     document.status = 'pending';
     document.error = null;
     await this.documents.save(document);
@@ -188,15 +200,14 @@ export class KnowledgeService {
   async rechunkLibrary(user: User, knowledgeBaseId: string) {
     const base = await this.requireBase(user, knowledgeBaseId);
     const documents = await this.documents.find({ where: { knowledgeBaseId: base.id }, order: { createdAt: 'ASC' } });
-    const targets = documents.filter((item) => item.status !== 'pending' && item.status !== 'processing');
-    for (const document of targets) {
+    for (const document of documents) {
       document.status = 'pending';
       document.error = null;
     }
-    if (targets.length) await this.documents.save(targets);
-    for (const document of targets) this.enqueueRechunk(user.id, document.id);
+    if (documents.length) await this.documents.save(documents);
+    for (const document of documents) this.enqueueRechunk(user.id, document.id);
     await this.bases.update({ id: base.id }, { updatedAt: new Date() });
-    return { queued: targets.length };
+    return { queued: documents.length };
   }
 
   async preview(user: User, documentId: string) {
@@ -258,9 +269,11 @@ export class KnowledgeService {
       await this.documents.save(document);
       return;
     }
-    const deadline = Date.now() + 12 * 60 * 1000;
+    const deadline = Date.now() + 30 * 60 * 1000;
+    let delayMs = 1500;
     while (Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 1500));
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      delayMs = Math.min(delayMs + 500, 5000);
       const current = await this.documents.findOne({ where: { id: documentId } });
       if (!current) return;
       try {

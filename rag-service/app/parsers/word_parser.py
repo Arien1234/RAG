@@ -1,12 +1,18 @@
-import re
+from __future__ import annotations
 
-from docx import Document
+import re
+from pathlib import Path
+
+from docx import Document as DocxFile
 from docx.oxml.ns import qn
 from docx.table import Table
 from docx.text.paragraph import Paragraph
 
-from app.structure.elements import Element
+from app.parsers.base import BaseParser, ParseError
+from app.structure.elements import Document, Element
 from app.structure.heading import heading_level, style_level
+from app.structure.hierarchy import assign_hierarchy
+from app.structure.table_text import table_to_retrieval_text
 
 COMMAND = re.compile(
     r"^(?:\$env:|\$\w+|[A-Za-z_][A-Za-z0-9_]*\s*=|wsl\b|docker\b|pip3?\b|pipreqs\b|git\b|npm\b|pnpm\b|yarn\b|sudo\b|apt\b|curl\b|wget\b|python3?\b|node\b|mysql\b)",
@@ -15,10 +21,39 @@ COMMAND = re.compile(
 CJK = re.compile(r"[\u4e00-\u9fff]")
 
 
+class WordParser(BaseParser):
+    name = "docx"
+    extensions = (".docx",)
+
+    def parse(self, path: Path, *, document_id: str = "", source: str = "") -> Document:
+        try:
+            document = DocxFile(str(path))
+        except Exception as error:
+            raise ParseError(f"无法打开 Word：{error}", parser=self.name, cause=error) from error
+
+        elements = _parse_docx_document(document)
+        if not any(item.text.strip() for item in elements):
+            raise ParseError("Word 中没有提取到可用内容", parser=self.name)
+
+        result = Document(
+            document_id=document_id or path.stem,
+            filename=path.name,
+            file_type="docx",
+            source=source or str(path),
+            elements=assign_hierarchy(elements),
+            metadata={"parser": self.name},
+        )
+        result.ensure_title()
+        return result
+
+
 def parse_docx(path) -> list[Element]:
-    document = Document(str(path))
+    return WordParser().parse(Path(path)).elements
+
+
+def _parse_docx_document(document: DocxFile) -> list[Element]:
     blocks = list(_iter_blocks(document))
-    prepared: list[tuple[str, dict | None]] = []
+    prepared: list[tuple[str, dict | Table | None]] = []
     for block in blocks:
         if isinstance(block, Paragraph):
             prepared.append(("paragraph", _inspect(block)))
@@ -45,7 +80,9 @@ def parse_docx(path) -> list[Element]:
             elements.append(Element("heading", item["text"], level=item["numbered"], confidence=0.72, parser="docx"))
             continue
         if _step_heading(item, infos):
-            elements.append(Element("heading", item["text"], level=min(parent_level + 1, 6), confidence=0.7, parser="docx"))
+            elements.append(
+                Element("heading", item["text"], level=min(parent_level + 1, 6), confidence=0.7, parser="docx")
+            )
             continue
         if "list" in item["style_name"].lower():
             elements.append(Element("list", item["text"], parser="docx"))
@@ -54,7 +91,7 @@ def parse_docx(path) -> list[Element]:
     return elements
 
 
-def _iter_blocks(document):
+def _iter_blocks(document: DocxFile):
     for child in document.element.body.iterchildren():
         if child.tag == qn("w:p"):
             yield Paragraph(child, document)
@@ -107,26 +144,22 @@ def _bold(paragraph: Paragraph) -> bool:
 
 
 def _table(table: Table) -> Element | None:
-    lines: list[str] = []
-    header: list[str] = []
-    for index, row in enumerate(table.rows):
+    rows: list[list[str]] = []
+    for row in table.rows:
         cells = _unique([cell.text.strip() for cell in row.cells])
-        if not any(cells):
-            continue
-        if index == 0:
-            header = cells
-            continue
-        if header:
-            pairs = [f"{header[offset]}: {value}" for offset, value in enumerate(cells) if value and offset < len(header)]
-            if pairs:
-                lines.append(" | ".join(pairs))
-        else:
-            lines.append(" | ".join(cell for cell in cells if cell))
-    if not lines and header:
-        lines.append(" | ".join(header))
-    if not lines:
+        if any(cells):
+            rows.append(cells)
+    text = table_to_retrieval_text(rows)
+    if not text:
         return None
-    return Element("table", "\n".join(lines), parser="docx", confidence=0.95)
+    return Element(
+        "table",
+        text,
+        parser="docx",
+        confidence=0.95,
+        table_data=rows,
+        metadata={"row_count": len(rows), "column_count": max((len(row) for row in rows), default=0)},
+    )
 
 
 def _unique(cells: list[str]) -> list[str]:

@@ -38,11 +38,19 @@ def outline(elements: list[Element]) -> list[dict]:
 
 def structure_counts(elements: list[Element]) -> dict[str, int]:
     pages = {element.page for element in elements if element.page}
-    return {
-        "heading": sum(element.type == "heading" for element in elements),
-        "paragraph": sum(element.type == "paragraph" for element in elements),
-        "list": sum(element.type == "list" for element in elements),
-        "table": sum(element.type == "table" for element in elements),
-        "code": sum(element.type == "code" for element in elements),
+    counts = {
+        "heading": 0,
+        "paragraph": 0,
+        "list": 0,
+        "table": 0,
+        "code": 0,
+        "image": 0,
+        "caption": 0,
+        "formula": 0,
+        "hyperlink": 0,
         "page": len(pages),
     }
+    for element in elements:
+        if element.type in counts:
+            counts[element.type] += 1
+    return counts

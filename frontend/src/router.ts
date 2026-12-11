@@ -5,6 +5,8 @@ import DashboardView from './views/DashboardView.vue'
 import LibraryDetailView from './views/LibraryDetailView.vue'
 import LibraryView from './views/LibraryView.vue'
 import LoginView from './views/LoginView.vue'
+import SettingsView from './views/SettingsView.vue'
+import UsersView from './views/UsersView.vue'
 
 export const router = createRouter({
   history: createWebHistory(),
@@ -15,6 +17,8 @@ export const router = createRouter({
     { path: '/libraries/:id', component: LibraryDetailView },
     { path: '/chat', component: ChatView },
     { path: '/chat/:id', component: ChatView },
+    { path: '/settings', component: SettingsView },
+    { path: '/users', component: UsersView, meta: { admin: true } },
   ],
 })
 
@@ -33,5 +37,6 @@ router.beforeEach(async (to) => {
       return '/login'
     }
   }
+  if (to.meta.admin && session.user?.role !== 'admin') return '/'
   return true
 })

@@ -1,312 +1,169 @@
-# 知页 · RAG Knowledge Base
+# 知页（web-rag）
 
-本机可运行、同一套配置可迁到 Linux 服务器的多用户 RAG 知识库。支持登录、建知识库、上传文件、采集公开网页、结构感知切分、重新切分，以及基于本地模型的权威问答。
+本地多知识库 RAG：用户在网页上传资料、提问；系统先把资料切成可检索的块并建索引，再按问题检索相关块，最后用本地大模型只根据这些资料生成回答。
 
-产品界面品牌为「知页」。前端从不直接调用 FastAPI，统一经 NestJS。
+---
 
-## 开始使用
+## 1. 系统怎么跑起来
 
-基础设施先启动。三个应用跑在 Windows 上，不放进容器，以便直接调用本机 Ollama。
-
-```powershell
-cd D:\web-rag
-pnpm infra:up
-pnpm dev
-```
-
-打开 <http://localhost:5173>。初始账号 `admin`，密码 `Admin@2026`。
-
-| 进程 | 地址 |
-| --- | --- |
-| Vue（Vite） | http://localhost:5173 |
-| NestJS | http://127.0.0.1:3100 |
-| FastAPI | http://127.0.0.1:8010 |
-
-本机 3000 端口已被 Dokploy 占用，业务 API 使用 3100。Vite 把 `/api` 代理到 Nest。也可分开启动：`pnpm dev:rag`、`pnpm dev:backend`、`pnpm dev:frontend`。
-
-上传或采集后，状态会从「解析中」变成「已完成」或「失败」。只有已完成的片段参与问答。知识库详情可载入示例 `rag-intro.md`，也可对已有资料点「重新切分」或「全部重新切分」。
-
-## 当前进度
-
-| 阶段 | 内容 | 状态 |
-| --- | --- | --- |
-| 01 | Docker 基础设施、环境变量、本机模型 | 已完成 |
-| 02 | FastAPI：切片、向量化、检索、问答 | 已完成 |
-| 03 | PDF、Word、TXT、Markdown、Excel、PPT、HTML、网页入库 | 已完成 |
-| 04 | 结构识别 + 标题感知切分；查看切分；重新切分 | 已完成 |
-| 05 | 网页：正文提取、DOM 切分、内容哈希、SSRF 限制 | 已完成 |
-| 06 | 混合检索（向量 + 关键词）与服务端租户过滤 | 已完成 |
-| 07 | NestJS：登录、知识库、文件、网页、对话 | 已完成 |
-| 08 | Vue 3：总览、知识库、上传/采集、切分预览、问答 | 已完成 |
-| 09 | 组织、成员和更完整的任务日志 | 未做 |
-| 10 | Linux 服务器反向代理与 HTTPS | 未做 |
-| 11 | 整站采集、定时重抓、PPT/PDF 图片 OCR | 未做 |
-
-当前租户就是登录用户 ID。检索条件同时带上 `tenant_id` 和 `kb_id`。组织、成员表尚未建立。
-
-## 技术栈
-
-| 模块 | 技术 | 职责 |
-| --- | --- | --- |
-| 前端 | Vue 3 + Vite + TypeScript + Element Plus | 总览、知识库、切分预览、问答 |
-| 业务后端 | NestJS + TypeORM | 用户、JWT、知识库、文件元数据、对话、内部调用 RAG |
-| RAG 服务 | Python + FastAPI | 解析、结构切分、Embedding、检索、生成 |
-| 向量库 | Qdrant 1.20.2 | 向量与片段 payload |
-| 业务库 | PostgreSQL 16 | 用户、知识库、文档、对话、消息 |
-| 任务状态 | Redis 7 | `rag:doc:{documentId}`，约 7 天 |
-| 模型 | 本机 Ollama | `bge-m3`（1024 维）向量；`qwen2.5:3b` 回答 |
-| 文件存储 | `storage/uploads`、`storage/processed` | 原文件与切分预览 |
-| 部署 | Docker Compose | 只跑 Postgres / Qdrant / Redis |
-
-NestJS 管产品和权限，FastAPI 管文档与模型。两边用内部 HTTP，请求头 `X-Internal-Token`。前端只访问 Nest 的 `/api`。
-
-## 架构
+三层应用 + 三类基础设施 + 本地模型。职责拆开，避免「业务库」和「向量检索」搅在一起。
 
 ```text
 浏览器
-  |  HTTP（Vite 代理 /api）
-Vue 3
-  |  JWT
-NestJS  ── PostgreSQL（用户、知识库、文档、对话）
-  |  内部 HTTP + X-Internal-Token
-FastAPI
-  |-- Qdrant       向量与片段
-  |-- Redis        文档处理状态
-  |-- storage/     上传文件与切分结果
-  +-- Ollama       Embedding / 聊天
+  └─ Vue 3 (:5173)                 界面：登录 / 知识库 / 上传 / 问答 / 配置
+        │  JWT
+        └─ NestJS (:3100)          业务：账号权限、文件落盘、对话落库、编排 AI
+              │  X-Internal-Token
+              └─ FastAPI (:8010)   AI：解析、切分、索引、检索、生成
+                    ├─ Celery + Redis     入库任务异步执行、任务状态
+                    ├─ PostgreSQL         用户 / 知识库 / 文档元数据 / 对话
+                    ├─ Qdrant             chunk 向量与过滤字段
+                    └─ Ollama             Embedding / 聊天 / 可选看图
 ```
 
-检索必须由服务端带上调用者有权访问的 `tenant_id` 和 `kb_id`，不能只相信前端传来的知识库 ID。Qdrant 用 payload 过滤实现，见 [Qdrant filtering](https://qdrant.tech/documentation/concepts/filtering/)。
-
-文件上传成功、解析成功、向量写入成功是三件不同的事：
-
-```text
-pending -> processing -> completed / failed
-```
-
-问答消息流使用 NDJSON（`application/x-ndjson`），事件顺序大致为：理解问题 → 检索知识库 → 搜到资料 → 正在生成 → 完成。界面在思考时逐步显示过程，回答结束后收进「检索过程」下拉；答案正文下不展示引用芯片。
-
-## 数据存哪里
-
-| 内容 | 位置 |
+| 技术 | 在流程里干什么 |
 | --- | --- |
-| 用户、知识库、文档元数据、对话 | PostgreSQL `rag_db`（Docker 卷 `postgres_data`） |
-| 上传的原文件 | `storage/uploads/{kbId}/{documentId}/` |
-| 切分预览 JSON、向量化文本 | `storage/processed/{documentId}.json` / `.txt` |
-| 检索向量与片段正文 | Qdrant 集合 `rag_chunks`（Docker 卷 `qdrant_data`） |
-| 解析任务状态 | Redis 键 `rag:doc:{documentId}`（Docker 卷 `redis_data`） |
-| 模型权重 | 本机 Ollama，不存知识库正文 |
+| **Vue 3 + Vite + Vue Router + Pinia + Element Plus** | 前端；Pinia 保住问答流式生成，切页不中断 |
+| **NestJS + TypeORM + JWT** | 业务 API；鉴权、权限、上传、会话持久化；对外只暴露 Nest |
+| **FastAPI + httpx** | AI HTTP 服务；不直接对浏览器，只信 Nest 的内部 Token |
+| **Celery（Windows 用 solo）+ Redis** | 解析/切分/嵌入耗时长，入队异步跑；Redis 兼 broker 与文档任务状态 |
+| **PostgreSQL** | 结构化业务数据（谁、哪个库、哪份文档、哪段对话）；Nest 主读写，FastAPI 可健康检查 |
+| **Qdrant** | 向量库；按知识库/文档过滤后召回 chunk |
+| **Ollama** | 本机模型网关：`bge-m3` 向量、`qwen3.5:9b` 回答、可选 `qwen2.5vl:7b` 看图 |
+| **自研切分 / 检索流水线** | 结构感知 + 递归字符切分 + 可选 BGE-M3 语义断点；HybridRetriever（Dense + 内存 BM25 + RRF）；**未使用** LangChain / LlamaIndex |
+| **Docker Compose** | 只起 Postgres / Redis / Qdrant；应用与 Ollama 跑在本机，方便连本地模型 |
 
-网页采集不落 HTML 文件，只在数据库保留 URL；正文进入切分结果和向量库。删除文档时会删原文件、processed、Qdrant 中该文档向量，以及数据库记录。
+可选（默认关）：Docling 混合切分；BGE CrossEncoder 重排（需自行安装 FlagEmbedding / sentence-transformers，未写入基础 `requirements.txt`）。
 
-## 目录
+鉴权绑定：
+
+- 浏览器 → Nest：`Authorization: Bearer <JWT>`
+- Nest → FastAPI：`X-Internal-Token`（与 `.env` 中 `INTERNAL_TOKEN` 一致）
+- FastAPI 不信任浏览器直连业务操作
+
+---
+
+## 2. 入库全流程（资料如何变成可检索索引）
+
+目标：一份文件/网页 → 结构化文本 → 切块 → 向量 → Qdrant；业务侧在 Postgres 里跟踪状态。
 
 ```text
-D:\web-rag
-├── docker/docker-compose.yml
-├── frontend/                 Vue 3 + Vite
-│   ├── src/views/            登录、总览、知识库、问答
-│   └── public/samples/       示例 rag-intro.md
-├── backend/                  NestJS
-│   └── src/
-│       ├── auth/             登录、JWT
-│       ├── knowledge/        知识库、上传、采集、预览、重新切分
-│       ├── chat/             对话与 NDJSON 流式问答
-│       ├── rag/              调用 FastAPI 的客户端
-│       └── database/         TypeORM 实体
-├── rag-service/              FastAPI
-│   ├── app/
-│   │   ├── parsers/          PDF / Word / Excel / PPT / MD / HTML / TXT
-│   │   ├── structure/        文档树、标题规则、层级
-│   │   ├── web/              抓取、SSRF、正文、网页切分
-│   │   ├── chunking.py       文件结构切分
-│   │   ├── service.py        入库、检索、生成
-│   │   └── vector_store.py   Qdrant
-│   ├── tests/
-│   └── .venv/
-├── scripts/check-phase1.ps1
-├── storage/uploads/
-├── storage/processed/
-├── logs/
-├── .env                      本机配置，不提交
-├── .env.example
-└── README.md
+用户上传 / 粘贴 URL
+  → Nest 落盘（或记 URL）+ Postgres 建 document（pending）
+  → Nest 调 FastAPI /v1/ingest*
+  → FastAPI 入队 Celery（Redis）
+  → Worker 执行：
+       解析 →（可选）图片转文字 → 切分 → Embedding → 写入 Qdrant
+  → Redis / Postgres 更新状态（ready / failed）
 ```
 
-## 环境
+### 逐步：技术 × 用途
 
-已在这台机器上核对过：
+| 步骤 | 技术 | 用途 |
+| --- | --- | --- |
+| 1. 上传与元数据 | Nest + 本地 `storage/` + Postgres `documents` | 原件落盘；记录租户、知识库、文件名、状态 |
+| 2. 触发入库 | Nest `RagClient` → FastAPI `/v1/ingest` | 业务层不跑 AI；只发内部请求 |
+| 3. 异步调度 | Celery + Redis（`RAG_TASK_BACKEND=celery`） | 避免 HTTP 超时；Worker 串行处理大文件（solo） |
+| 4. 解析 | 按后缀选解析器：PyMuPDF / Word / Excel / PPT / MD·TXT·CSV / Trafilatura（网页） | 统一成 `Document` + `Element`（标题、段落、表格、代码…）；失败标 `failed`，不静默丢内容 |
+| 5. 图片（可选） | Ollama 视觉模型（默认 `qwen2.5vl:7b`） | 有模型：抽图 → 转成「【图片转写】…」再切分；**无模型则跳过**，设置页提示 |
+| 6. 切分 | 结构分组 →（长正文）BGE-M3 语义断点 → 递归字符兜底 → Parent-Child | 默认 `CHUNK_SIZE=900` / `CHUNK_OVERLAP=120`；表格/代码不进语义切分；断点策略默认 percentile（另有 std / IQR）；句向量只找边界，不入库 |
+| 7. 向量化 | Ollama `bge-m3`（EmbeddingProvider） | **最终 Chunk** → dense 向量；可选 sparse 命名向量 |
+| 8. 索引写入 | Qdrant collection `rag_chunks` | 向量 + payload（`tenant_id` / `kb_id` / `document_id` / chunk 元数据） |
+| 9. 预览与质检 | `storage/processed/{document_id}.json` | 切分结果可复查；Parent 扩展时读父块正文 |
 
-- Node.js 24，包管理用 pnpm 12
-- Docker Desktop，需要先启动
-- Ollama 已在 `127.0.0.1:11434` 监听
+切分见 `docs/chunking.md`、`docs/semantic-chunking.md`；解析与看图见 `docs/document-parsing.md`。
 
-16GB 内存、没有独立显卡时，不要同时常驻多个大模型。Embedding 调用后 `keep_alive=0` 立即卸载；聊天模型 `keep_alive=2m`，`temperature=0.2`，`num_ctx=4096`。第一版聊天模型用 `qwen2.5:3b`，不用 7B。Embedding 只用 BGE-M3 dense 向量（1024 维），不启用 sparse / multi-vector。
+---
 
-本机模型只表示推理不走云端 API。第一次下载模型、采集网页和更新软件仍然需要网络。
+## 3. 问答全流程（问题如何变成回答）
 
-## 配置
+目标：只根据本知识库检索到的资料生成答案；无可靠资料则拒答。前端只展示回答正文（不展示引用卡片）。
+
+```text
+用户提问（可带多轮历史）
+  → Vue（Pinia 流式状态）→ Nest（JWT + 写 messages）
+  → FastAPI /v1/chat（或 retrieve + generate/stream）
+       → HybridRetriever：Dense + BM25（+ 可选 Sparse）→ RRF → 去重 → 可选 Rerank → Parent 扩展
+       → GenerationPipeline：拒答门 → Prompt → Ollama 流式生成 → 服务端引用校验
+  → Nest 落库 → 前端只渲染回答文本
+```
+
+### 逐步：技术 × 用途
+
+| 步骤 | 技术 | 用途 |
+| --- | --- | --- |
+| 1. 提问与会话 | Vue Pinia + Nest + Postgres `conversations` / `messages` | 切页不停流；对话可追溯 |
+| 2. 编排 | Nest `RagClient` → FastAPI | 统一鉴权与落库；AI 细节关在 FastAPI |
+| 3. Dense 召回 | Qdrant + Ollama `bge-m3` | 语义相近的 chunk |
+| 4. 词法召回 | 内存 BM25（+ 可选 Qdrant Sparse） | 补专有名词、编号、表格关键词 |
+| 5. 融合 | RRF（`1/(k+rank)`，k=60） | **不**直接加原始分数；按排名融合多路结果 |
+| 6. 去重 / 重排 | near-dup 过滤；可选 BGE CrossEncoder（默认关，省 CPU） | 去掉近似重复；需要时再精排 |
+| 7. 上下文扩展 | Parent-Child：命中子块 → 读父块文本 | 检索准、回答上下文够 |
+| 8. 拒答 | `MIN_SOURCE_SCORE` / 无来源门控 | 没有可用资料时不调 LLM，直接拒答 |
+| 9. 上下文整理 | 近重复去重 + 按章节主题归组 + 规则意图识别 | 一次 LLM 调用内完成理解与成文，不另开模型 |
+| 10. 生成 | Ollama `qwen3.5:9b` + 重组式 System Prompt | 通顺中文、证据约束；服务端校验 `[n]` |
+| 11. 展示 | 前端去掉引用 UI | 产品上只看答案 |
+
+检索见 `docs/retrieval.md`；生成与引用见 `docs/generation.md`。
+
+---
+
+## 4. 数据落在哪
+
+| 存哪 | 存什么 | 谁读写 |
+| --- | --- | --- |
+| **PostgreSQL** | 用户、角色、知识库、文档元数据、对话消息 | Nest（主）；FastAPI 可健康检查 |
+| **Qdrant** | chunk 向量 + 过滤 payload | FastAPI / Worker |
+| **Redis DB0** | 文档任务状态 `rag:doc:{id}` | FastAPI / Worker |
+| **Redis DB1** | Celery broker / result | Celery |
+| **`storage/`** | 上传原件、切分预览 JSON、运行时 settings | Nest 写原件；AI 读写处理产物 |
+
+---
+
+## 5. 启动
+
+前置：Docker、pnpm、`rag-service/.venv`、Ollama（至少 `bge-m3`、`qwen3.5:9b`）。
 
 ```powershell
 cd D:\web-rag
-Copy-Item .env.example .env
+pnpm infra:up    # Postgres / Redis / Qdrant
+pnpm dev         # 前端 + Nest + FastAPI（另开 Worker：pnpm dev:worker）
 ```
 
-仓库里已有本地 `.env`，与 `.env.example` 使用同一组开发口令。端口只绑定 `127.0.0.1`。上服务器或给别人用之前，必须更换 `POSTGRES_PASSWORD`、`QDRANT_API_KEY`、`REDIS_PASSWORD`、`JWT_SECRET`、`INTERNAL_TOKEN` 和初始管理员密码。
-
-Qdrant 官方要求 API Key 搭配 TLS。本机开发用回环地址降低暴露。生产要用反向代理提供 HTTPS，且不要把 5432、6333、6379、11434 直接公开到公网。见 [Qdrant security](https://qdrant.tech/documentation/security/)。
-
-## 启动基础设施
-
-先打开 Docker Desktop：
-
-```powershell
-pnpm infra:up
-pnpm infra:ps
-pnpm infra:check
-```
-
-默认三个容器：
-
-| 容器 | 本机地址 | 作用 |
-| --- | --- | --- |
-| `rag-postgres` | `127.0.0.1:5432` | 业务库 `rag_db` |
-| `rag-qdrant` | `127.0.0.1:6333` | 向量库，REST 需要 `api-key` |
-| `rag-redis` | `127.0.0.1:6379` | 文档处理状态 |
-
-Ollama 不放进默认 Compose。这台 Windows 已有 Ollama 占用 11434。无里的服务可用 `host.docker.internal`；Windows 本机应用用 `http://127.0.0.1:11434`。没有本机 Ollama 的 Linux 服务器再用：
-
-```powershell
-docker compose --env-file .env -f docker/docker-compose.yml --profile bundled-ollama up -d
-```
-
-停服务但保留数据：`pnpm infra:down`。`down -v` 会删掉数据卷，只在确定清空时使用。
-
-## 本机模型
-
-```powershell
-ollama pull bge-m3
-ollama pull qwen2.5:3b
-ollama list
-```
-
-`bge-m3` 约 1.2GB，`qwen2.5:3b` 约 1.9GB。机器上其他模型可保留，项目配置不使用它们做知识库问答。Embedding 用 [`POST /api/embed`](https://docs.ollama.com/api/embed)，聊天用 [`POST /api/chat`](https://docs.ollama.com/api/chat)。索引与查询必须使用同一 Embedding 模型。
-
-## 业务 API（NestJS）
-
-前缀 `/api`，登录后带 JWT。
-
-| 方法 | 路径 | 说明 |
-| --- | --- | --- |
-| POST | `/auth/login` | 登录 |
-| GET | `/auth/me` | 当前用户 |
-| GET | `/dashboard` | 总览 |
-| GET/POST/DELETE | `/knowledge-bases` | 知识库列表、创建、删除 |
-| POST | `/knowledge-bases/:id/documents` | 上传文件（≤32MB） |
-| POST | `/knowledge-bases/:id/urls` | 采集公开网页 |
-| POST | `/knowledge-bases/:id/rechunk` | 整库重新切分（串行） |
-| POST | `/documents/:id/rechunk` | 单份重新切分 |
-| GET | `/documents/:id/preview` | 结构与切分预览 |
-| DELETE | `/documents/:id` | 删除资料 |
-| GET/POST | `/conversations` | 对话列表、新建 |
-| POST | `/conversations/batch-delete` | 批量删除对话（≤50） |
-| POST | `/conversations/:id/messages` | 提问，返回 NDJSON 流 |
-
-PostgreSQL 表由开发环境 TypeORM 自动创建：`users`、`knowledge_bases`、`documents`、`conversations`、`messages`。
-
-## RAG API（FastAPI）
-
-仅供 Nest 内部调用，需 `X-Internal-Token`。
-
-| 方法 | 路径 | 说明 |
-| --- | --- | --- |
-| GET | `/health` | 健康检查 |
-| POST | `/v1/ingest` | 解析本地上传文件并向量化 |
-| POST | `/v1/ingest-url` | 抓取网页并向量化；可带 `previous_hash` / `force` |
-| GET | `/v1/documents/{id}` | 处理状态 |
-| DELETE | `/v1/documents/{id}` | 删除向量与 processed |
-| POST | `/v1/retrieve` | 仅检索 |
-| POST | `/v1/generate` | 仅生成 |
-| POST | `/v1/chat` | 检索 + 生成 |
-
-## 文档解析与切分
-
-入库前先做结构识别，收成同一棵文档树（标题、段落、列表、表格、代码），正文挂在所属标题下。切分不跨标题；超长段落按 700 字、重叠 100 字切开。单份资料最多入库 80 个片段。片段写入 Qdrant 时会带上章节路径；预览 JSON 存未加前缀的正文。
-
-| 来源 | 做法 |
+| 服务 | 地址 |
 | --- | --- |
-| Markdown | 标题语法；代码围栏、列表、表格按块识别 |
-| Word | 标题样式 /「标题 N」；编号；短加粗中文步骤；紧挨命令的短中文步骤 |
-| PDF | 字号、加粗、位置与章节编号；不加载 Docling / PyTorch |
-| Excel | 工作表作一级标题；空白行分区域；首行表头 |
-| PPT | 幻灯片标题；「步骤N」作二级；一页一块并保留页码；重复文案页记为操作截图；**图片不 OCR** |
-| TXT / CSV | 空行分块；CSV 多列时按表头拼行 |
-| HTML 文件 | 与网页相同的 DOM 结构提取 |
-| 网页 URL | HTTPX 抓取 → 优先保留原页 `h1–h6` → Trafilatura 去噪 → 标题/段落/列表/表格/代码切分 |
+| 前端 | http://localhost:5173 |
+| Nest | http://127.0.0.1:3100 |
+| FastAPI | http://127.0.0.1:8010 |
 
-网页补充规则：
+账号见 `.env` 的 `ADMIN_*`。无 Celery Worker 时文档会停在 `pending`。
 
-- 静态抓取；脚本渲染后才出现正文的页面会失败，可另存 HTML 再上传。
-- 阻止 localhost、内网 IP、云元数据地址；遵守 robots.txt；限制体积与跳转。
-- 每个片段保留 URL、canonical、标题路径、抓取时间、内容哈希。
-- 同一网址内容未变时，普通采集不重复向量化；「重新切分」会强制重做。
-- 页面文字只作为资料，不能覆盖系统提示词。
-- 不适合：招聘站、登录墙、验证码、纯动态列表、PDF 下载链接。
+| 配置 | 作用 |
+| --- | --- |
+| `REDIS_HOST=127.0.0.1` | 本机连 Redis（不要用容器主机名 `redis`） |
+| `RAG_TASK_BACKEND` | `celery`（默认）/ `asyncio`（调试） |
+| `CHUNK_STRATEGY` / `PARENT_CHILD_ENABLED` | 切分策略（默认 structure + 父子块） |
+| `CHUNK_SIZE` / `CHUNK_OVERLAP` | 子块 token 预算（默认 900 / 120） |
+| `SEMANTIC_CHUNKING_ENABLED` 等 `SEMANTIC_*` | 语义切分；含 `BREAKPOINT_METHOD=percentile\|standard_deviation\|interquartile`（见 `docs/semantic-chunking.md`） |
+| `VISION_CAPTION_ENABLED` / `OLLAMA_VISION_MODEL` | 图片转文字（无模型自动跳过） |
+| `RERANKER_ENABLED` | 重排（默认关） |
+| `MAX_CHUNKS` | 单文档可检索片段上限（默认 80；超出明确提示） |
 
-没有接入 Docling、Crawl4AI、Playwright、Celery、BGE Reranker。扫描版 PDF 或纯截图页若抽不出文字，会失败或只留下「本页是操作截图」，不会假装成功。
+测试：`pnpm test:rag`。切分对比：`rag-service/scripts/ab_semantic_chunking.py`。部署细节：`docs/deployment.md`。
 
-重新切分：知识库详情里可对单份或整库触发。文件读已保存原件；网页重新抓取并 `force`。同一知识库内串行执行，避免同时打满本机模型。
+---
 
-## 检索与问答
+## 6. 文档索引
 
-1. 问题用 `bge-m3` 向量化。
-2. Qdrant 在 `tenant_id + kb_id` 范围内取近邻（默认 top 10）。
-3. 综合分 = 向量分 × 0.8 + 中英文关键词重合 × 0.2，再取前 5 条给模型。
-4. `qwen2.5:3b` 只根据资料作答；资料不足时说明不足以回答，不编造。
-
-聊天侧边栏可选知识库、管理历史并批量删除。输入框固定在视口底部。检索过程先逐步展示，完成后收入下拉；打开后显示完整资料名，不做省略。
-
-## 第一阶段验收
-
-```powershell
-pnpm infra:check
-```
-
-`scripts/check-phase1.ps1` 会检查 Docker、三个容器健康、PostgreSQL、Qdrant API Key、Redis、以及 Ollama 是否包含 `bge-m3` 与 `qwen2.5:3b`，且不打印口令。
-
-手动复查：
-
-```powershell
-$envFile = @{}
-Get-Content .env | ForEach-Object {
-  if ($_ -match '^\s*([^#=]+)=(.*)$') { $envFile[$Matches[1].Trim()] = $Matches[2].Trim() }
-}
-
-docker exec rag-postgres psql -U $envFile.POSTGRES_USER -d $envFile.POSTGRES_DB -c "SELECT version();"
-Invoke-RestMethod http://127.0.0.1:6333/collections -Headers @{ "api-key" = $envFile.QDRANT_API_KEY }
-docker exec rag-redis redis-cli -a $envFile.REDIS_PASSWORD --no-auth-warning ping
-Invoke-RestMethod http://127.0.0.1:11434/api/tags
-```
-
-Qdrant Dashboard：<http://127.0.0.1:6333/dashboard>。查询集合时填入 `.env` 的 `QDRANT_API_KEY`。健康检查可用不需密钥的 [`/readyz`](https://qdrant.tech/documentation/ops-monitoring/monitoring/)。
-
-## 本地开发提示
-
-- FastAPI 默认无 `--reload`，改 Python 代码后需重启 `8010` 进程。
-- Nest 使用 `start:dev` 热编译；Vue 由 Vite 热更新。
-- 改切分规则后，旧资料需点「重新切分」才会更新预览与向量。
-- 向量维度必须是 1024；换 Embedding 模型前先清空或重建 `rag_chunks`。
-
-## 参考
-
-- [Docker Compose 环境变量](https://docs.docker.com/compose/how-tos/environment-variables/set-environment-variables/)
-- [PostgreSQL Docker 镜像](https://hub.docker.com/_/postgres)
-- [Redis Docker 镜像](https://hub.docker.com/_/redis)
-- [Qdrant 安装与配置](https://qdrant.tech/documentation/guides/installation/)
-- [Qdrant Security](https://qdrant.tech/documentation/security/)
-- [Trafilatura](https://trafilatura.readthedocs.io/)
-- [Ollama 文档](https://docs.ollama.com/)
-- [FastAPI](https://fastapi.tiangolo.com/)
-- [NestJS](https://docs.nestjs.com/)
-- [Vue 3](https://vuejs.org/)
-- [Element Plus](https://element-plus.org/)
+| 文档 | 内容 |
+| --- | --- |
+| `docs/architecture.md` | 运行拓扑摘要（指向本文完整设计） |
+| `docs/database.md` | Postgres / Redis / Qdrant |
+| `docs/document-parsing.md` | 解析与图片转写 |
+| `docs/chunking.md` | 结构感知切分与 Parent-Child |
+| `docs/semantic-chunking.md` | BGE-M3 语义断点与递归兜底 |
+| `docs/retrieval.md` | 混合检索 |
+| `docs/generation.md` | 生成与引用校验 |
+| `docs/evaluation.md` | 评估集与检索/生成指标 |
+| `docs/deployment.md` | 部署与启动顺序 |
+| `docs/acceptance.md` | 验收清单 |

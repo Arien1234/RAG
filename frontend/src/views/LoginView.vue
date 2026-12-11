@@ -51,7 +51,7 @@ async function submit() {
         </label>
         <p v-if="error" class="form-error">{{ error }}</p>
         <button class="btn" type="submit" :disabled="pending">{{ pending ? '正在进入' : '进入' }}</button>
-        <p class="hint">初始账号 admin，密码 Admin@2026</p>
+        <p class="hint">初始账号 admin，密码见 .env 的 ADMIN_PASSWORD（本机默认 123456）</p>
       </form>
     </section>
   </div>

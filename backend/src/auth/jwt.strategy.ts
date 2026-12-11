@@ -19,7 +19,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   async validate(payload: { sub?: string }): Promise<User> {
     if (!payload.sub) throw new UnauthorizedException();
     const user = await this.users.findOne({ where: { id: payload.sub } });
-    if (!user) throw new UnauthorizedException();
+    if (!user || !user.active) throw new UnauthorizedException();
     return user;
   }
 }

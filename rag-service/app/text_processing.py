@@ -1,6 +1,9 @@
 import re
 
 
+BREAKS = ("\n\n", "\n", "。", "！", "？", "；", ".", "!", "?", ";", "，", ",")
+
+
 def normalize(text: str) -> str:
     text = text.replace("\x00", " ")
     text = text.replace("\r\n", "\n").replace("\r", "\n")
@@ -21,7 +24,12 @@ def chunk_text(text: str, size: int, overlap: int) -> list[str]:
     while start < len(cleaned):
         end = min(len(cleaned), start + size)
         if end < len(cleaned):
-            split_at = max(cleaned.rfind("\n", start + size // 2, end), cleaned.rfind("。", start + size // 2, end))
+            window_start = start + max(size // 3, size - 180)
+            split_at = -1
+            for mark in BREAKS:
+                found = cleaned.rfind(mark, window_start, end)
+                if found > start:
+                    split_at = max(split_at, found + len(mark) - 1)
             if split_at > start:
                 end = split_at + 1
         piece = cleaned[start:end].strip()
@@ -31,7 +39,20 @@ def chunk_text(text: str, size: int, overlap: int) -> list[str]:
             break
         next_start = end - overlap
         start = next_start if next_start > start else end
-    return chunks
+    return _merge_tiny(chunks, size)
+
+
+def _merge_tiny(chunks: list[str], size: int) -> list[str]:
+    if len(chunks) < 2:
+        return chunks
+    merged: list[str] = []
+    threshold = max(80, size // 4)
+    for piece in chunks:
+        if merged and len(piece) < threshold and len(merged[-1]) + len(piece) + 2 <= size:
+            merged[-1] = f"{merged[-1]}\n\n{piece}".strip()
+        else:
+            merged.append(piece)
+    return merged
 
 
 def tokens(text: str) -> set[str]:

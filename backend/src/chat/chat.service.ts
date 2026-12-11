@@ -2,15 +2,18 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'node:crypto';
 import { In, Repository } from 'typeorm';
-import { Conversation, Message, SourceRecord, User } from '../database/entities.js';
+import { CitationReport, Conversation, Message, SourceRecord, User } from '../database/entities.js';
 import { KnowledgeService } from '../knowledge/knowledge.service.js';
 import { RagClient } from '../rag/rag.client.js';
 
 export type ChatStreamEvent =
   | { type: 'step'; text: string }
   | { type: 'sources'; sources: SourceRecord[] }
+  | { type: 'citation'; citation: CitationReport | null }
+  | { type: 'delta'; text: string }
   | { type: 'message'; message: ReturnType<ChatService['presentMessage']> }
-  | { type: 'done'; message: ReturnType<ChatService['presentMessage']> };
+  | { type: 'done'; message: ReturnType<ChatService['presentMessage']>; stopped?: boolean }
+  | { type: 'error'; message: string };
 
 @Injectable()
 export class ChatService {
@@ -62,7 +65,13 @@ export class ChatService {
     };
   }
 
-  async ask(user: User, id: string, content: string, emit: (event: ChatStreamEvent) => void) {
+  async ask(
+    user: User,
+    id: string,
+    content: string,
+    emit: (event: ChatStreamEvent) => void,
+    signal?: AbortSignal,
+  ) {
     const conversation = await this.requireConversation(user, id);
     const question = content.trim();
     const previous = await this.messages.find({ where: { conversationId: id }, order: { createdAt: 'ASC' } });
@@ -74,33 +83,71 @@ export class ChatService {
         role: 'user',
         content: question,
         sources: null,
+        citation: null,
       }),
     );
     emit({ type: 'message', message: this.presentMessage(userMessage) });
+    if (signal?.aborted) {
+      emit({ type: 'error', message: '生成已停止' });
+      return;
+    }
     emit({ type: 'step', text: '检索知识库' });
-    const history = previous.slice(-6).map((item) => ({ role: item.role, content: item.content }));
-    let answer = '生成回答时出错，请稍后再试。';
+    const history = previous.slice(-8).map((item) => ({ role: item.role, content: item.content }));
+    let answer = '';
     let sources: SourceRecord[] = [];
+    let citation: CitationReport | null = null;
+    let stopped = false;
     try {
       sources = await this.rag.retrieve({ tenantId: user.id, kbId: conversation.knowledgeBaseId, question });
-      emit({ type: 'sources', sources });
-      if (sources.length === 0) {
-        emit({ type: 'step', text: '没有搜到相关资料' });
+      if (signal?.aborted) {
+        stopped = true;
+        emit({ type: 'step', text: '已停止生成' });
       } else {
-        emit({ type: 'step', text: `搜到 ${this.briefSources(sources)}` });
-        emit({ type: 'step', text: '正在生成回答' });
+        emit({ type: 'sources', sources });
+        if (sources.length === 0) {
+          emit({ type: 'step', text: '没有搜到相关资料，将拒答' });
+        } else {
+          emit({ type: 'step', text: `搜到 ${this.briefSources(sources)}` });
+          emit({ type: 'step', text: '正在生成回答' });
+        }
+        const generated = await this.rag.generate({
+          tenantId: user.id,
+          kbId: conversation.knowledgeBaseId,
+          question,
+          history,
+          sources,
+          signal,
+          onDelta: (text) => {
+            answer += text;
+            emit({ type: 'delta', text });
+          },
+        });
+        answer = generated.answer || answer;
+        citation = generated.citation;
+        stopped = Boolean(generated.stopped);
+        emit({ type: 'citation', citation });
+        if (stopped) emit({ type: 'step', text: '已停止生成' });
       }
-      answer = await this.rag.generate({
-        tenantId: user.id,
-        kbId: conversation.knowledgeBaseId,
-        question,
-        history,
-        sources,
-      });
     } catch (error) {
-      answer = error instanceof Error ? error.message : answer;
-      emit({ type: 'step', text: '生成没有完成' });
+      if (this.isAbortError(error) || signal?.aborted) {
+        stopped = true;
+        emit({ type: 'step', text: '已停止生成' });
+        if (!answer.trim()) {
+          answer = '（已停止生成）';
+        }
+      } else {
+        answer = this.describeError(error) || '生成回答时出错，请稍后再试。';
+        emit({ type: 'step', text: '生成没有完成' });
+      }
     }
+
+    if (stopped && !answer.trim()) {
+      answer = '（已停止生成）';
+    }
+    if (!answer.trim()) {
+      answer = '生成回答时出错，请稍后再试。';
+    }
+
     const assistantMessage = await this.messages.save(
       this.messages.create({
         id: randomUUID(),
@@ -108,12 +155,34 @@ export class ChatService {
         role: 'assistant',
         content: answer,
         sources,
+        citation,
       }),
     );
     if (conversation.title === '新的对话') conversation.title = question.slice(0, 24);
     conversation.updatedAt = new Date();
     await this.conversations.save(conversation);
-    emit({ type: 'done', message: this.presentMessage(assistantMessage) });
+    emit({ type: 'done', message: this.presentMessage(assistantMessage), stopped });
+  }
+
+  private isAbortError(error: unknown) {
+    if (!error || typeof error !== 'object') return false;
+    const name = (error as { name?: string }).name || '';
+    return name === 'AbortError';
+  }
+
+  private describeError(error: unknown) {
+    if (!error || typeof error !== 'object') return '';
+    const withResponse = error as { getResponse?: () => unknown; message?: unknown };
+    if (typeof withResponse.getResponse === 'function') {
+      const response = withResponse.getResponse();
+      if (typeof response === 'string' && response.trim()) return response;
+      if (response && typeof response === 'object') {
+        const message = (response as { message?: unknown }).message;
+        if (typeof message === 'string' && message.trim()) return message;
+        if (Array.isArray(message)) return message.filter((item) => typeof item === 'string').join('；');
+      }
+    }
+    return typeof withResponse.message === 'string' ? withResponse.message : '';
   }
 
   private briefSources(sources: SourceRecord[]) {
@@ -148,7 +217,11 @@ export class ChatService {
       id: message.id,
       role: message.role,
       content: message.content,
-      sources: message.sources ?? [],
+      sources: (message.sources ?? []).map((source, index) => ({
+        ...source,
+        index: source.index ?? index + 1,
+      })),
+      citation: message.citation ?? null,
       createdAt: message.createdAt,
     };
   }

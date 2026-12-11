@@ -7,6 +7,9 @@ import { ChatModule } from './chat/chat.module.js';
 import { Conversation, DocumentRecord, KnowledgeBase, Message, User } from './database/entities.js';
 import { KnowledgeModule } from './knowledge/knowledge.module.js';
 import { RagModule } from './rag/rag.module.js';
+import { SettingsModule } from './settings/settings.module.js';
+import { UsersModule } from './users/users.module.js';
+import { EvaluationModule } from './evaluation/evaluation.module.js';
 
 @Module({
   imports: [
@@ -23,8 +26,11 @@ import { RagModule } from './rag/rag.module.js';
     }),
     RagModule,
     AuthModule,
+    UsersModule,
     KnowledgeModule,
     ChatModule,
+    SettingsModule,
+    EvaluationModule,
   ],
   controllers: [AppController],
 })

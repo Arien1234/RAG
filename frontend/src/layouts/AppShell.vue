@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import { storeToRefs } from 'pinia'
 import { useRouter } from 'vue-router'
+import { useChatStore } from '../stores/chat'
 import { useSession } from '../stores/session'
 
 withDefaults(
@@ -16,11 +18,21 @@ withDefaults(
 )
 
 const session = useSession()
+const chat = useChatStore()
+const { pending } = storeToRefs(chat)
 const router = useRouter()
 
 function logout() {
   session.logout()
   void router.push('/login')
+}
+
+function openChat() {
+  if (chat.stream?.conversationId) {
+    void router.push(`/chat/${chat.stream.conversationId}`)
+    return
+  }
+  void router.push('/chat')
 }
 </script>
 
@@ -37,7 +49,17 @@ function logout() {
       <nav>
         <router-link to="/">总览</router-link>
         <router-link to="/libraries">知识库</router-link>
-        <router-link to="/chat">问答</router-link>
+        <a
+          class="nav-chat"
+          :class="{ active: $route.path.startsWith('/chat'), generating: pending }"
+          href="/chat"
+          @click.prevent="openChat"
+        >
+          问答
+          <span v-if="pending" class="nav-pulse" aria-label="正在生成">生成中</span>
+        </a>
+        <router-link to="/settings">模型配置</router-link>
+        <router-link v-if="session.user?.role === 'admin'" to="/users">用户</router-link>
       </nav>
       <div v-if="$slots.sidebar" class="sidebar-panel">
         <slot name="sidebar" />

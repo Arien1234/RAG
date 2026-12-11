@@ -1,11 +1,38 @@
-import re
+from __future__ import annotations
 
-from app.structure.elements import Element
+import re
+from pathlib import Path
+
+from app.parsers.base import BaseParser, ParseError
+from app.structure.elements import Document, Element
+from app.structure.hierarchy import assign_hierarchy
+from app.structure.table_text import table_to_retrieval_text
 from app.text_processing import normalize
 
 FENCE = re.compile(r"^(?P<mark>`{3,}|~{3,})")
 HEADING = re.compile(r"^(#{1,6})\s+(\S.*?)\s*$")
 LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+\S")
+
+
+class MarkdownParser(BaseParser):
+    name = "markdown"
+    extensions = (".md", ".markdown")
+
+    def parse(self, path: Path, *, document_id: str = "", source: str = "") -> Document:
+        text = path.read_text(encoding="utf-8", errors="replace")
+        elements = parse_markdown(text, parser=self.name)
+        if not elements:
+            raise ParseError("Markdown 文件为空或无法解析", parser=self.name)
+        document = Document(
+            document_id=document_id or path.stem,
+            filename=path.name,
+            file_type="markdown",
+            source=source or str(path),
+            elements=assign_hierarchy(elements),
+            metadata={"parser": self.name},
+        )
+        document.ensure_title()
+        return document
 
 
 def _rule(line: str) -> bool:
@@ -37,9 +64,22 @@ def parse_markdown(text: str, parser: str = "markdown") -> list[Element]:
     def flush_table() -> None:
         rows = [line.strip().strip("|") for line in table if not _rule(line)]
         table.clear()
-        content = normalize("\n".join(row for row in rows if row.strip(" |-")))
+        matrix: list[list[str]] = []
+        for row in rows:
+            if not row.strip(" |-"):
+                continue
+            matrix.append([cell.strip() for cell in row.split("|")])
+        content = table_to_retrieval_text(matrix) if matrix else ""
         if content:
-            elements.append(Element("table", content, parser=parser))
+            elements.append(
+                Element(
+                    "table",
+                    content,
+                    parser=parser,
+                    table_data=matrix,
+                    metadata={"row_count": len(matrix)},
+                )
+            )
 
     for raw in text.splitlines():
         line = raw.rstrip()
@@ -70,7 +110,15 @@ def parse_markdown(text: str, parser: str = "markdown") -> list[Element]:
         if heading:
             flush_paragraph()
             flush_list()
-            elements.append(Element("heading", heading.group(2).strip(), level=len(heading.group(1)), confidence=1, parser=parser))
+            elements.append(
+                Element(
+                    "heading",
+                    heading.group(2).strip(),
+                    level=len(heading.group(1)),
+                    confidence=1,
+                    parser=parser,
+                )
+            )
             continue
         if LIST_ITEM.match(line):
             flush_paragraph()

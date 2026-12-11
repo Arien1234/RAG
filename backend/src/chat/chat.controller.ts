@@ -1,6 +1,6 @@
-import { Body, Controller, Get, Param, Post, Query, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import { CurrentUser } from '../auth/current-user.js';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard.js';
 import { User } from '../database/entities.js';
@@ -52,20 +52,46 @@ export class ChatController {
   }
 
   @Post(':id/messages')
-  async ask(@CurrentUser() user: User, @Param('id') id: string, @Body() body: AskDto, @Res() res: Response) {
+  async ask(
+    @CurrentUser() user: User,
+    @Param('id') id: string,
+    @Body() body: AskDto,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
     res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
     res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders();
-    const emit = (event: object) => {
-      res.write(`${JSON.stringify(event)}\n`);
+
+    const abort = new AbortController();
+    const onClose = () => {
+      if (!abort.signal.aborted) abort.abort();
     };
+    req.on('close', onClose);
+    req.on('aborted', onClose);
+
+    const emit = (event: object) => {
+      if (res.writableEnded || abort.signal.aborted) return;
+      try {
+        res.write(`${JSON.stringify(event)}\n`);
+        const flushable = res as Response & { flush?: () => void };
+        flushable.flush?.();
+      } catch {
+        onClose();
+      }
+    };
+
     try {
-      await this.chat.ask(user, id, body.content, emit);
+      await this.chat.ask(user, id, body.content, emit, abort.signal);
     } catch (error) {
       const message = error instanceof Error ? error.message : '回答没有生成';
-      emit({ type: 'error', message });
+      if (!abort.signal.aborted) emit({ type: 'error', message });
+    } finally {
+      req.off('close', onClose);
+      req.off('aborted', onClose);
+      if (!res.writableEnded) res.end();
     }
-    res.end();
   }
 }

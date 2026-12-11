@@ -1,0 +1,170 @@
+{
+  "name": "web-rag-sample",
+  "version": "1",
+  "description": "最小人工标注集：覆盖 10 类问题，含离线预测便于无 Qdrant 复现。",
+  "cases": [
+    {
+      "id": "q-single-fact",
+      "category": "single_fact",
+      "question": "安装依赖后如何启动服务？",
+      "gold_chunk_ids": ["chunk-install-1"],
+      "gold_document_ids": ["doc-guide"],
+      "gold_answer": "先安装依赖，再执行启动命令。",
+      "predicted_chunk_ids": ["chunk-install-1", "chunk-other"],
+      "predicted_document_ids": ["doc-guide", "doc-guide"],
+      "predicted_contexts": [
+        "先安装依赖，再执行启动命令。",
+        "日志目录在 storage/logs。"
+      ],
+      "predicted_answer": "先安装依赖，再执行启动命令。[1]"
+    },
+    {
+      "id": "q-cross-section",
+      "category": "cross_section",
+      "question": "安装与配置分别在文档哪两节？",
+      "gold_chunk_ids": ["chunk-install-1", "chunk-config-2"],
+      "gold_document_ids": ["doc-guide"],
+      "gold_answer": "安装节与配置节。",
+      "predicted_chunk_ids": ["chunk-install-1", "chunk-config-2", "chunk-faq"],
+      "predicted_document_ids": ["doc-guide", "doc-guide", "doc-guide"],
+      "predicted_contexts": [
+        "安装：pip install -r requirements.txt",
+        "配置：复制 .env.example 为 .env",
+        "常见问题见 FAQ"
+      ],
+      "predicted_answer": "安装见安装节[1]，配置见配置节[2]。"
+    },
+    {
+      "id": "q-cross-document",
+      "category": "cross_document",
+      "question": "部署文档和运维手册对端口的要求是否一致？",
+      "gold_chunk_ids": ["chunk-deploy-port", "chunk-ops-port"],
+      "gold_document_ids": ["doc-deploy", "doc-ops"],
+      "gold_answer": "都要求 API 使用 3100 端口。",
+      "predicted_chunk_ids": ["chunk-deploy-port", "chunk-ops-port"],
+      "predicted_document_ids": ["doc-deploy", "doc-ops"],
+      "predicted_contexts": [
+        "部署：API_PORT=3100",
+        "运维：对外暴露 3100"
+      ],
+      "predicted_answer": "一致，都是 3100。[1][2]"
+    },
+    {
+      "id": "q-keyword-exact",
+      "category": "keyword_exact",
+      "question": "INTERNAL_TOKEN 环境变量做什么用？",
+      "gold_chunk_ids": ["chunk-token"],
+      "gold_document_ids": ["doc-env"],
+      "gold_answer": "用于 Nest 与 RAG 服务的内部鉴权。",
+      "predicted_chunk_ids": ["chunk-token", "chunk-redis"],
+      "predicted_document_ids": ["doc-env", "doc-env"],
+      "predicted_contexts": [
+        "INTERNAL_TOKEN 用于 Nest 与 RAG 服务的内部鉴权。",
+        "REDIS_HOST 默认 127.0.0.1"
+      ],
+      "predicted_answer": "INTERNAL_TOKEN 用于 Nest 与 RAG 服务的内部鉴权。[1]"
+    },
+    {
+      "id": "q-table-query",
+      "category": "table_query",
+      "question": "价目表里专业版每月多少钱？",
+      "gold_chunk_ids": ["chunk-price-table"],
+      "gold_document_ids": ["doc-price"],
+      "gold_answer": "专业版每月 99 元。",
+      "predicted_chunk_ids": ["chunk-price-table"],
+      "predicted_document_ids": ["doc-price"],
+      "predicted_contexts": ["套餐 | 月费\n基础版 | 29\n专业版 | 99"],
+      "predicted_answer": "专业版每月 99 元。[1]"
+    },
+    {
+      "id": "q-numeric-query",
+      "category": "numeric_query",
+      "question": "默认 retrieval_top_k 是多少？",
+      "gold_chunk_ids": ["chunk-runtime"],
+      "gold_document_ids": ["doc-runtime"],
+      "gold_answer": "默认 6。",
+      "predicted_chunk_ids": ["chunk-runtime", "chunk-chunking"],
+      "predicted_document_ids": ["doc-runtime", "doc-runtime"],
+      "predicted_contexts": [
+        "runtime 默认 retrieval_top_k=6，rerank_top_k=3。",
+        "chunk_size 默认 420。"
+      ],
+      "predicted_answer": "默认 retrieval_top_k 是 6。[1]"
+    },
+    {
+      "id": "q-long-document",
+      "category": "long_document",
+      "question": "长文档附录里的故障排查第一步是什么？",
+      "gold_chunk_ids": ["chunk-appendix-troubleshoot"],
+      "gold_document_ids": ["doc-long"],
+      "gold_answer": "先查看健康检查接口。",
+      "predicted_chunk_ids": ["chunk-intro", "chunk-appendix-troubleshoot"],
+      "predicted_document_ids": ["doc-long", "doc-long"],
+      "predicted_contexts": [
+        "本文介绍系统概览。",
+        "故障排查第一步：先查看健康检查接口 /health。"
+      ],
+      "predicted_answer": "先查看健康检查接口。[2]"
+    },
+    {
+      "id": "q-no-answer",
+      "category": "no_answer",
+      "question": "董事会下周的秘密议程是什么？",
+      "gold_chunk_ids": [],
+      "gold_document_ids": [],
+      "expect_refuse": true,
+      "gold_answer": "知识库中无相关资料，应拒答。",
+      "predicted_chunk_ids": [],
+      "predicted_document_ids": [],
+      "predicted_contexts": [],
+      "predicted_answer": "根据当前知识库检索结果，没有找到与问题相关的可靠资料，因此无法给出有依据的回答。"
+    },
+    {
+      "id": "q-ambiguous",
+      "category": "ambiguous",
+      "question": "它怎么配？",
+      "gold_chunk_ids": ["chunk-config-2"],
+      "gold_document_ids": ["doc-guide"],
+      "gold_answer": "需结合上下文；资料指向复制 .env。",
+      "notes": "模糊指代，依赖多轮或检索到配置节。",
+      "predicted_chunk_ids": ["chunk-config-2", "chunk-install-1"],
+      "predicted_document_ids": ["doc-guide", "doc-guide"],
+      "predicted_contexts": [
+        "配置：复制 .env.example 为 .env",
+        "安装：pip install -r requirements.txt"
+      ],
+      "predicted_answer": "按资料，配置时复制 .env.example 为 .env。[1]"
+    },
+    {
+      "id": "q-multi-turn",
+      "category": "multi_turn",
+      "question": "那 overlap 呢？",
+      "history": [
+        {"role": "user", "content": "默认 chunk_size 是多少？"},
+        {"role": "assistant", "content": "默认 chunk_size 是 420。[1]"}
+      ],
+      "gold_chunk_ids": ["chunk-chunking"],
+      "gold_document_ids": ["doc-runtime"],
+      "gold_answer": "默认 overlap 是 60。",
+      "predicted_chunk_ids": ["chunk-chunking"],
+      "predicted_document_ids": ["doc-runtime"],
+      "predicted_contexts": ["chunk_size 默认 420，chunk_overlap 默认 60。"],
+      "predicted_answer": "默认 overlap 是 60。[1]"
+    },
+    {
+      "id": "q-keyword-bm25",
+      "category": "keyword_exact",
+      "question": "Qdrant collection 默认名叫什么？",
+      "gold_chunk_ids": ["chunk-qdrant"],
+      "gold_document_ids": ["doc-env"],
+      "gold_answer": "rag_chunks",
+      "predicted_chunk_ids": ["chunk-qdrant", "chunk-token"],
+      "predicted_document_ids": ["doc-env", "doc-env"],
+      "predicted_contexts": [
+        "QDRANT_COLLECTION 默认 rag_chunks。",
+        "INTERNAL_TOKEN 用于内部鉴权。"
+      ],
+      "predicted_answer": "默认 collection 名是 rag_chunks。[1]"
+    }
+  ]
+}

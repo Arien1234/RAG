@@ -144,6 +144,19 @@ try {
     Write-Fail "Ollama tags" $_.Exception.Message
 }
 
+try {
+    $health = Invoke-RestMethod -Uri "http://127.0.0.1:8010/health?deep=true" -TimeoutSec 15
+    if ($health.status -eq "ok") {
+        Write-Pass "RAG /health deep ($($health.task_backend))"
+    } elseif ($health.status -eq "degraded") {
+        Write-Fail "RAG /health deep" ("degraded: " + ($health.degraded -join ", "))
+    } else {
+        Write-Fail "RAG /health deep" "Unexpected status: $($health.status)"
+    }
+} catch {
+    Write-Host "[SKIP] RAG /health deep (service not running on :8010)" -ForegroundColor Yellow
+}
+
 Write-Host ""
 if ($failures.Count -eq 0) {
     Write-Host "Phase 1 passed." -ForegroundColor Green

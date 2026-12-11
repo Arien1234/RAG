@@ -7,6 +7,24 @@ export interface SourceRecord {
   section: string | null;
   content: string;
   score: number;
+  chunkId?: string | null;
+  parentId?: string | null;
+  index?: number;
+}
+
+export interface CitationReport {
+  grounded?: boolean;
+  citedIndices?: number[];
+  invalidIndices?: number[];
+  mapped?: Array<{
+    index: number;
+    documentId: string;
+    sourceName: string;
+    pageNumber: number | null;
+    section: string | null;
+    chunkId?: string | null;
+    excerpt: string;
+  }>;
 }
 
 @Entity({ name: 'users' })
@@ -22,6 +40,12 @@ export class User {
 
   @Column({ name: 'display_name' })
   displayName: string;
+
+  @Column({ default: 'user' })
+  role: 'admin' | 'user';
+
+  @Column({ default: true })
+  active: boolean;
 
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
@@ -126,6 +150,9 @@ export class Message {
 
   @Column({ type: 'jsonb', nullable: true })
   sources: SourceRecord[] | null;
+
+  @Column({ type: 'jsonb', nullable: true })
+  citation: CitationReport | null;
 
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;

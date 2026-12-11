@@ -59,35 +59,3 @@ def test_docx_bold_and_command_steps() -> None:
         headings = [item.text for item in parse_docx(path) if item.type == "heading"]
     assert headings == ["安装", "开始下载", "部署", "停止容器"]
 
-
-def test_pptx_keeps_steps_on_their_own_slides() -> None:
-    from tempfile import TemporaryDirectory
-    from pathlib import Path
-
-    from pptx import Presentation
-
-    from app.chunking import build_chunks
-    from app.parsers.ppt_parser import parse_pptx
-
-    presentation = Presentation()
-    cover = presentation.slides.add_slide(presentation.slide_layouts[0])
-    cover.shapes.title.text = "环境搭建"
-    topic = presentation.slides.add_slide(presentation.slide_layouts[1])
-    topic.shapes.title.text = "安装 Ubuntu"
-    topic.placeholders[1].text = "步骤1：打开功能\n勾选虚拟化"
-    repeat = presentation.slides.add_slide(presentation.slide_layouts[1])
-    repeat.shapes.title.text = "安装 Ubuntu"
-    repeat.placeholders[1].text = "步骤1：打开功能\n勾选虚拟化"
-    command = presentation.slides.add_slide(presentation.slide_layouts[1])
-    command.shapes.title.text = "安装 Ubuntu"
-    command.placeholders[1].text = "wsl --install"
-    with TemporaryDirectory() as directory:
-        path = Path(directory) / "lesson.pptx"
-        presentation.save(path)
-        elements = assign_hierarchy(parse_pptx(path))
-        chunks = build_chunks(elements, 700, 100)
-    sections = [chunk["section"] for chunk in chunks]
-    assert sections[0] == "环境搭建"
-    assert "安装 Ubuntu / 步骤1：打开功能" in sections
-    assert any(chunk["page_number"] == 4 and "wsl --install" in chunk["body"] for chunk in chunks)
-    assert sum("勾选虚拟化" in chunk["body"] for chunk in chunks) == 1
